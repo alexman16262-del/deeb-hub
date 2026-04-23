@@ -27,6 +27,28 @@ HomeTab:CreateLabel("Select a tab to load your script.")
 HomeTab:CreateLabel("Use at your own risk.")
 
 -- =====================
+-- TAB: Infinite Yield
+-- =====================
+local IYTab = Window:CreateTab("Infinite Yield", 4483362458)
+
+IYTab:CreateSection("Infinite Yield - Admin Commands")
+
+IYTab:CreateLabel("Adds a full admin command system in-game.")
+IYTab:CreateLabel("Default prefix is ; (semicolon)")
+
+IYTab:CreateButton({
+    Name = "Load Infinite Yield",
+    Callback = function()
+        loadstring(game:HttpGet("https://raw.githubusercontent.com/EdgeIY/infiniteyield/master/source"))()
+        Rayfield:Notify({
+            Title = "Deeb Hub",
+            Content = "Infinite Yield loaded! Use ; as prefix.",
+            Duration = 5,
+        })
+    end,
+})
+
+-- =====================
 -- TAB: Fling Things & People
 -- =====================
 local FlingTab = Window:CreateTab("Fling Things & People", 4483362458)
