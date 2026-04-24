@@ -1,0 +1,546 @@
+-- Deeberson | Rayfield UI
+local Rayfield = loadstring(game:HttpGet('https://sirius.menu/rayfield'))()
+
+local Players          = game:GetService("Players")
+local RunService       = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local HttpService      = game:GetService("HttpService")
+local LocalPlayer      = Players.LocalPlayer
+
+-- =====================
+-- Config / Save
+-- =====================
+local Defaults = {
+    FlyEnabled       = false, FlySpeed         = 50,
+    WalkSpeedEnabled = false, WalkSpeed        = 16,
+    JumpPowerEnabled = false, JumpPower        = 50,
+    InfiniteJump     = false,
+    ESPNames         = false, ESPBoxes         = false,
+    ESPTracers       = false, ESPDeadCheck     = true,
+    ESPTeamCheck     = true,
+    AimlockEnabled   = false, AimlockFOV       = 150,
+    AimlockShowFOV   = true,  AimlockSmoothing = 8,
+    AimlockTeamCheck = true,  AimlockDeadCheck = true,
+    AimlockWallCheck = false, AimlockTarget    = "Head",
+}
+
+local Config = {}
+for k, v in pairs(Defaults) do Config[k] = v end
+
+local function SaveConfig()
+    pcall(function()
+        if not isfolder("deeberson") then makefolder("deeberson") end
+        writefile("deeberson/config.json", HttpService:JSONEncode(Config))
+    end)
+end
+
+local function LoadConfig()
+    pcall(function()
+        if isfolder("deeberson") and isfile("deeberson/config.json") then
+            local ok, data = pcall(function()
+                return HttpService:JSONDecode(readfile("deeberson/config.json"))
+            end)
+            if ok and data then
+                for k, v in pairs(data) do
+                    if Defaults[k] ~= nil then Config[k] = v end
+                end
+            end
+        end
+    end)
+end
+LoadConfig()
+
+-- =====================
+-- Camera projection helpers
+-- =====================
+--[[
+    W2S: Manual world-to-screen projection.
+    Uses the camera's CFrame and FieldOfView to compute screen position.
+    Returns screenX, screenY, depth (depth > 0 means in front of camera).
+    This avoids any quirks in WorldToScreenPoint at distance.
+]]
+local function W2S(worldPos)
+    local camera   = workspace.CurrentCamera
+    local vp       = camera.ViewportSize
+    local camCF    = camera.CFrame
+    local fov      = math.rad(camera.FieldOfView)
+
+    -- Transform world point into camera-local space
+    local relative = camCF:PointToObjectSpace(worldPos)
+
+    -- Camera looks down -Z in local space
+    local depth = -relative.Z
+    if depth <= 0.001 then return nil end  -- behind camera
+
+    -- Project to screen using pinhole model
+    local aspectRatio = vp.X / vp.Y
+    local halfH       = math.tan(fov * 0.5)
+    local halfW       = halfH * aspectRatio
+
+    local screenX = (relative.X / (depth * halfW))  * (vp.X * 0.5) + (vp.X * 0.5)
+    local screenY = (-relative.Y / (depth * halfH)) * (vp.Y * 0.5) + (vp.Y * 0.5)
+
+    return Vector2.new(screenX, screenY), depth
+end
+
+-- =====================
+-- Window
+-- =====================
+local Window = Rayfield:CreateWindow({
+    Name = "Deeberson", LoadingTitle = "Deeberson", LoadingSubtitle = "by Deeb",
+    ConfigurationSaving = { Enabled = false },
+    Discord = { Enabled = false },
+    KeySystem = false,
+})
+
+-- =====================
+-- UNIVERSAL TAB
+-- =====================
+local UniversalTab = Window:CreateTab("Universal", 4483362458)
+
+UniversalTab:CreateSection("Fly")
+local flyConn, flyBV, flyBG
+
+local function StopFly()
+    if flyConn then flyConn:Disconnect(); flyConn = nil end
+    if flyBV   then flyBV:Destroy();     flyBV   = nil end
+    if flyBG   then flyBG:Destroy();     flyBG   = nil end
+    local char = LocalPlayer.Character
+    if char then
+        local h = char:FindFirstChildOfClass("Humanoid")
+        if h then h.PlatformStand = false end
+    end
+end
+
+local function StartFly()
+    local char = LocalPlayer.Character
+    if not char then return end
+    local hrp = char:FindFirstChild("HumanoidRootPart")
+    local hum = char:FindFirstChildOfClass("Humanoid")
+    if not hrp or not hum then return end
+    hum.PlatformStand = true
+    flyBV = Instance.new("BodyVelocity")
+    flyBV.MaxForce = Vector3.new(1e9,1e9,1e9)
+    flyBV.Velocity = Vector3.zero
+    flyBV.Parent   = hrp
+    flyBG = Instance.new("BodyGyro")
+    flyBG.MaxTorque = Vector3.new(1e9,1e9,1e9)
+    flyBG.P = 1e4
+    flyBG.Parent = hrp
+    flyConn = RunService.RenderStepped:Connect(function()
+        if not Config.FlyEnabled then StopFly() return end
+        local cam = workspace.CurrentCamera
+        local d = Vector3.zero
+        if UserInputService:IsKeyDown(Enum.KeyCode.W)         then d += cam.CFrame.LookVector  end
+        if UserInputService:IsKeyDown(Enum.KeyCode.S)         then d -= cam.CFrame.LookVector  end
+        if UserInputService:IsKeyDown(Enum.KeyCode.A)         then d -= cam.CFrame.RightVector end
+        if UserInputService:IsKeyDown(Enum.KeyCode.D)         then d += cam.CFrame.RightVector end
+        if UserInputService:IsKeyDown(Enum.KeyCode.Space)     then d += Vector3.new(0,1,0)     end
+        if UserInputService:IsKeyDown(Enum.KeyCode.LeftShift) then d -= Vector3.new(0,1,0)     end
+        flyBV.Velocity = d.Magnitude > 0 and d.Unit * Config.FlySpeed or Vector3.zero
+        flyBG.CFrame   = cam.CFrame
+    end)
+end
+
+UniversalTab:CreateToggle({ Name="Fly", CurrentValue=Config.FlyEnabled, Flag="Fly",
+    Callback=function(v) Config.FlyEnabled=v; SaveConfig(); if v then StartFly() else StopFly() end end })
+UniversalTab:CreateSlider({ Name="Fly Speed", Range={10,300}, Increment=5, Suffix="studs/s",
+    CurrentValue=Config.FlySpeed, Flag="FlySpeed",
+    Callback=function(v) Config.FlySpeed=v; SaveConfig() end })
+
+UniversalTab:CreateSection("Walk Speed")
+local function ApplyWalkSpeed()
+    local char = LocalPlayer.Character
+    if not char then return end
+    local h = char:FindFirstChildOfClass("Humanoid")
+    if h then h.WalkSpeed = Config.WalkSpeedEnabled and Config.WalkSpeed or 16 end
+end
+UniversalTab:CreateToggle({ Name="Custom Walk Speed", CurrentValue=Config.WalkSpeedEnabled, Flag="WSEnabled",
+    Callback=function(v) Config.WalkSpeedEnabled=v; SaveConfig(); ApplyWalkSpeed() end })
+UniversalTab:CreateSlider({ Name="Walk Speed", Range={16,500}, Increment=1, Suffix="studs/s",
+    CurrentValue=Config.WalkSpeed, Flag="WalkSpeed",
+    Callback=function(v) Config.WalkSpeed=v; SaveConfig(); if Config.WalkSpeedEnabled then ApplyWalkSpeed() end end })
+
+UniversalTab:CreateSection("Jump")
+local function ApplyJumpPower()
+    local char = LocalPlayer.Character
+    if not char then return end
+    local h = char:FindFirstChildOfClass("Humanoid")
+    if h then h.JumpPower = Config.JumpPowerEnabled and Config.JumpPower or 50 end
+end
+UniversalTab:CreateToggle({ Name="Infinite Jump", CurrentValue=Config.InfiniteJump, Flag="InfJump",
+    Callback=function(v) Config.InfiniteJump=v; SaveConfig() end })
+UserInputService.JumpRequest:Connect(function()
+    if not Config.InfiniteJump then return end
+    local char = LocalPlayer.Character
+    if not char then return end
+    local h = char:FindFirstChildOfClass("Humanoid")
+    if h then h:ChangeState(Enum.HumanoidStateType.Jumping) end
+end)
+UniversalTab:CreateToggle({ Name="Custom Jump Power", CurrentValue=Config.JumpPowerEnabled, Flag="JPEnabled",
+    Callback=function(v) Config.JumpPowerEnabled=v; SaveConfig(); ApplyJumpPower() end })
+UniversalTab:CreateSlider({ Name="Jump Power", Range={0,500}, Increment=5, CurrentValue=Config.JumpPower, Flag="JumpPower",
+    Callback=function(v) Config.JumpPower=v; SaveConfig(); if Config.JumpPowerEnabled then ApplyJumpPower() end end })
+
+LocalPlayer.CharacterAdded:Connect(function(char)
+    local hum = char:WaitForChild("Humanoid")
+    if Config.WalkSpeedEnabled then hum.WalkSpeed = Config.WalkSpeed end
+    if Config.JumpPowerEnabled  then hum.JumpPower = Config.JumpPower end
+end)
+
+UniversalTab:CreateSection("Infinite Yield")
+UniversalTab:CreateButton({ Name="Load Infinite Yield",
+    Callback=function()
+        loadstring(game:HttpGet("https://raw.githubusercontent.com/EdgeIY/infiniteyield/master/source"))()
+        Rayfield:Notify({ Title="Deeberson", Content="Infinite Yield loaded! Prefix: ;", Duration=5 })
+    end })
+
+-- =====================
+-- COMBAT TAB
+-- =====================
+local CombatTab = Window:CreateTab("Combat", 4483362458)
+
+local function IsDead(p)
+    local c = p.Character
+    if not c then return true end
+    local h = c:FindFirstChildOfClass("Humanoid")
+    return not h or h.Health <= 0
+end
+local function SameTeam(p)
+    return p.Team ~= nil and LocalPlayer.Team ~= nil and p.Team == LocalPlayer.Team
+end
+local function ESPColor(p)
+    return SameTeam(p) and Color3.fromRGB(0,255,100) or Color3.fromRGB(255,60,60)
+end
+
+-- ── ESP ──────────────────────────────────────────────────
+CombatTab:CreateSection("ESP")
+
+local ESPData = {}
+
+local function RemoveESP(p)
+    local d = ESPData[p]
+    if not d then return end
+    pcall(function() d.billboard:Destroy() end)
+    for _, l in ipairs(d.boxLines) do pcall(function() l:Remove() end) end
+    pcall(function() d.tracer:Remove() end)
+    ESPData[p] = nil
+end
+
+local function MakeLine()
+    local l = Drawing.new("Line")
+    l.Thickness    = 1.8
+    l.Transparency = 1
+    l.Visible      = false
+    return l
+end
+
+local function BuildESP(p)
+    if p == LocalPlayer then return end
+    RemoveESP(p)
+    local bb = Instance.new("BillboardGui")
+    bb.Name        = "DeebersonESP"
+    bb.AlwaysOnTop = true
+    bb.Size        = UDim2.new(0,140,0,50)
+    bb.StudsOffset = Vector3.new(0,3.5,0)
+    bb.Enabled     = false
+    local nameLbl = Instance.new("TextLabel", bb)
+    nameLbl.Size = UDim2.new(1,0,0.5,0)
+    nameLbl.BackgroundTransparency = 1
+    nameLbl.TextColor3 = Color3.new(1,1,1)
+    nameLbl.TextStrokeTransparency = 0
+    nameLbl.TextSize = 14
+    nameLbl.Font = Enum.Font.GothamBold
+    local hpLbl = Instance.new("TextLabel", bb)
+    hpLbl.Size = UDim2.new(1,0,0.5,0)
+    hpLbl.Position = UDim2.new(0,0,0.5,0)
+    hpLbl.BackgroundTransparency = 1
+    hpLbl.TextColor3 = Color3.fromRGB(100,255,100)
+    hpLbl.TextStrokeTransparency = 0
+    hpLbl.TextSize = 12
+    hpLbl.Font = Enum.Font.Gotham
+    ESPData[p] = {
+        billboard = bb, nameLbl = nameLbl, hpLbl = hpLbl,
+        boxLines  = { MakeLine(), MakeLine(), MakeLine(), MakeLine() },
+        tracer    = MakeLine(),
+    }
+end
+
+--[[
+    GetBoxScreenPos
+    ---------------
+    A standard Roblox character is ~5 studs tall.
+    HumanoidRootPart sits at ~2.5 studs above the ground (mid-body).
+
+    We project exactly 3 world-space points using our manual W2S:
+        topWorld    = HRP.Position + (0, +2.7, 0)   <- just above head
+        bottomWorld = HRP.Position + (0, -2.9, 0)   <- just below feet
+
+    The WIDTH is derived from the pixel height * 0.45 (R6/R15 aspect ratio)
+    centered on the HRP screen X.
+
+    Because we're using a single reference point (HRP) and offsets in
+    WORLD SPACE, the projection is consistent at every distance — the
+    perspective math inside W2S handles the shrinking automatically.
+    No part-scanning, no OBB corners, no drift.
+]]
+local function GetBoxScreenPos(hrp)
+    local pos = hrp.Position
+
+    local topSP,    topDepth    = W2S(pos + Vector3.new(0,  2.7, 0))
+    local bottomSP, bottomDepth = W2S(pos + Vector3.new(0, -2.9, 0))
+    local midSP,    midDepth    = W2S(pos)
+
+    if not topSP or not bottomSP or not midSP then return nil end
+    if topDepth <= 0 or bottomDepth <= 0 then return nil end
+
+    local pixelHeight = math.abs(bottomSP.Y - topSP.Y)
+    local halfW       = pixelHeight * 0.3   -- ~0.45 ratio / 2
+    local cx          = midSP.X
+
+    return {
+        topSP    = topSP,
+        bottomSP = bottomSP,
+        L = cx - halfW,
+        R = cx + halfW,
+        T = topSP.Y,
+        B = bottomSP.Y,
+        midX = cx,
+    }
+end
+
+RunService.RenderStepped:Connect(function()
+    for p, d in pairs(ESPData) do
+        if not p or not p.Parent then RemoveESP(p); continue end
+
+        local char = p.Character
+        local hrp  = char and char:FindFirstChild("HumanoidRootPart")
+        local hum  = char and char:FindFirstChildOfClass("Humanoid")
+
+        local hide = not hrp
+            or (Config.ESPDeadCheck and IsDead(p))
+            or (Config.ESPTeamCheck and SameTeam(p))
+
+        -- Name + HP
+        if Config.ESPNames and not hide then
+            d.billboard.Adornee  = hrp
+            d.billboard.Parent   = hrp
+            d.billboard.Enabled  = true
+            d.nameLbl.Text       = p.Name
+            d.nameLbl.TextColor3 = ESPColor(p)
+            d.hpLbl.Text         = hum and string.format("%d HP", math.floor(hum.Health)) or "? HP"
+        else
+            d.billboard.Enabled = false
+        end
+
+        -- Box
+        if Config.ESPBoxes and not hide then
+            local b = GetBoxScreenPos(hrp)
+            if b then
+                local col = ESPColor(p)
+                local L, R, T, B = b.L, b.R, b.T, b.B
+                d.boxLines[1].From=Vector2.new(L,T); d.boxLines[1].To=Vector2.new(R,T)  -- top
+                d.boxLines[2].From=Vector2.new(L,B); d.boxLines[2].To=Vector2.new(R,B)  -- bottom
+                d.boxLines[3].From=Vector2.new(L,T); d.boxLines[3].To=Vector2.new(L,B)  -- left
+                d.boxLines[4].From=Vector2.new(R,T); d.boxLines[4].To=Vector2.new(R,B)  -- right
+                for _, l in ipairs(d.boxLines) do l.Color=col; l.Visible=true end
+            else
+                for _, l in ipairs(d.boxLines) do l.Visible=false end
+            end
+        else
+            for _, l in ipairs(d.boxLines) do l.Visible=false end
+        end
+
+        -- Tracer
+        if Config.ESPTracers and not hide then
+            local b = GetBoxScreenPos(hrp)
+            if b then
+                local sv = workspace.CurrentCamera.ViewportSize
+                d.tracer.From    = Vector2.new(sv.X/2, sv.Y)
+                d.tracer.To      = Vector2.new(b.midX, b.B)
+                d.tracer.Color   = ESPColor(p)
+                d.tracer.Visible = true
+            else
+                d.tracer.Visible = false
+            end
+        else
+            d.tracer.Visible = false
+        end
+    end
+end)
+
+local function RefreshESP()
+    for p in pairs(ESPData) do RemoveESP(p) end
+    if not (Config.ESPNames or Config.ESPBoxes or Config.ESPTracers) then return end
+    for _, p in ipairs(Players:GetPlayers()) do
+        if p ~= LocalPlayer then BuildESP(p) end
+    end
+end
+
+CombatTab:CreateToggle({ Name="Name ESP",        CurrentValue=Config.ESPNames,     Flag="ESPNames",
+    Callback=function(v) Config.ESPNames=v;     SaveConfig(); RefreshESP() end })
+CombatTab:CreateToggle({ Name="Box ESP",          CurrentValue=Config.ESPBoxes,     Flag="ESPBoxes",
+    Callback=function(v) Config.ESPBoxes=v;     SaveConfig(); RefreshESP() end })
+CombatTab:CreateToggle({ Name="Tracers",          CurrentValue=Config.ESPTracers,   Flag="ESPTracers",
+    Callback=function(v) Config.ESPTracers=v;   SaveConfig(); RefreshESP() end })
+CombatTab:CreateToggle({ Name="ESP - Dead Check", CurrentValue=Config.ESPDeadCheck, Flag="ESPDead",
+    Callback=function(v) Config.ESPDeadCheck=v; SaveConfig() end })
+CombatTab:CreateToggle({ Name="ESP - Team Check", CurrentValue=Config.ESPTeamCheck, Flag="ESPTeam",
+    Callback=function(v) Config.ESPTeamCheck=v; SaveConfig() end })
+
+Players.PlayerAdded:Connect(function(p)
+    p.CharacterAdded:Connect(function()
+        task.wait(0.5)
+        if Config.ESPNames or Config.ESPBoxes or Config.ESPTracers then BuildESP(p) end
+    end)
+end)
+Players.PlayerRemoving:Connect(RemoveESP)
+
+-- ── Aimlock ──────────────────────────────────────────────
+CombatTab:CreateSection("Aimlock")
+
+local fovCircle        = Drawing.new("Circle")
+fovCircle.Thickness    = 2
+fovCircle.Color        = Color3.fromRGB(255,255,255)
+fovCircle.Filled       = false
+fovCircle.Transparency = 0.7
+fovCircle.Visible      = false
+
+local function UpdateFOV()
+    fovCircle.Position = workspace.CurrentCamera.ViewportSize / 2
+    fovCircle.Radius   = Config.AimlockFOV
+    fovCircle.Visible  = Config.AimlockEnabled and Config.AimlockShowFOV
+end
+
+--[[
+    GetAimWorldPos
+    --------------
+    HEAD:  HRP.Position + (0, +1.5, 0) = roughly neck/face height.
+           Using a fixed world-space offset from HRP means the aim point
+           is always at the correct height relative to the body regardless
+           of distance. No head part lookup needed.
+    TORSO: HRP.Position exactly = center of torso. Already correct.
+]]
+local function GetAimWorldPos(char)
+    local hrp = char:FindFirstChild("HumanoidRootPart")
+    if not hrp then return nil end
+    if Config.AimlockTarget == "Head" then
+        return hrp.Position + Vector3.new(0, 1.5, 0)
+    else
+        return hrp.Position
+    end
+end
+
+local function WallBlocked(aimPos, targetChar)
+    if not Config.AimlockWallCheck then return false end
+    local cam    = workspace.CurrentCamera
+    local origin = cam.CFrame.Position
+    local dir    = aimPos - origin
+    local rp     = RaycastParams.new()
+    rp.FilterDescendantsInstances = {LocalPlayer.Character, targetChar}
+    rp.FilterType = Enum.RaycastFilterType.Exclude
+    return workspace:Raycast(origin, dir, rp) ~= nil
+end
+
+local function GetBestTarget()
+    local center    = workspace.CurrentCamera.ViewportSize / 2
+    local best, bestDist = nil, Config.AimlockFOV
+    for _, p in ipairs(Players:GetPlayers()) do
+        if p == LocalPlayer then continue end
+        if Config.AimlockTeamCheck and SameTeam(p) then continue end
+        if Config.AimlockDeadCheck  and IsDead(p)  then continue end
+        local char = p.Character
+        if not char then continue end
+        local aimPos = GetAimWorldPos(char)
+        if not aimPos then continue end
+        if WallBlocked(aimPos, char) then continue end
+        local sp, depth = W2S(aimPos)
+        if not sp or depth <= 0 then continue end
+        local dist = (sp - center).Magnitude
+        if dist < bestDist then bestDist=dist; best=p end
+    end
+    return best
+end
+
+RunService.RenderStepped:Connect(function()
+    UpdateFOV()
+    if not Config.AimlockEnabled then return end
+    local target = GetBestTarget()
+    if not target then return end
+    local char = target.Character
+    if not char then return end
+    local aimPos = GetAimWorldPos(char)
+    if not aimPos then return end
+    local sp, depth = W2S(aimPos)
+    if not sp or depth <= 0 then return end
+    local center = workspace.CurrentCamera.ViewportSize / 2
+    local delta  = sp - center
+    local s      = math.max(1, Config.AimlockSmoothing)
+    mousemoverel(delta.X / s, delta.Y / s)
+end)
+
+CombatTab:CreateToggle({ Name="Aimlock",              CurrentValue=Config.AimlockEnabled,  Flag="Aimlock",
+    Callback=function(v) Config.AimlockEnabled=v;  SaveConfig(); UpdateFOV() end })
+CombatTab:CreateSlider({ Name="FOV Size", Range={10,600}, Increment=5, Suffix="px",
+    CurrentValue=Config.AimlockFOV, Flag="AimlockFOV",
+    Callback=function(v) Config.AimlockFOV=v; SaveConfig(); UpdateFOV() end })
+CombatTab:CreateSlider({ Name="Smoothing (1=instant, 20=slow)", Range={1,30}, Increment=1,
+    CurrentValue=Config.AimlockSmoothing, Flag="AimlockSmooth",
+    Callback=function(v) Config.AimlockSmoothing=v; SaveConfig() end })
+CombatTab:CreateToggle({ Name="Show FOV Circle",      CurrentValue=Config.AimlockShowFOV,  Flag="ShowFOV",
+    Callback=function(v) Config.AimlockShowFOV=v;  SaveConfig(); UpdateFOV() end })
+CombatTab:CreateDropdown({ Name="Target Part", Options={"Head","Torso"},
+    CurrentOption={Config.AimlockTarget}, Flag="AimlockPart",
+    Callback=function(v) Config.AimlockTarget=v[1]; SaveConfig() end })
+CombatTab:CreateToggle({ Name="Aimlock - Team Check", CurrentValue=Config.AimlockTeamCheck,Flag="ALTeam",
+    Callback=function(v) Config.AimlockTeamCheck=v; SaveConfig() end })
+CombatTab:CreateToggle({ Name="Aimlock - Dead Check", CurrentValue=Config.AimlockDeadCheck,Flag="ALDead",
+    Callback=function(v) Config.AimlockDeadCheck=v; SaveConfig() end })
+CombatTab:CreateToggle({ Name="Aimlock - Wall Check", CurrentValue=Config.AimlockWallCheck,Flag="ALWall",
+    Callback=function(v) Config.AimlockWallCheck=v; SaveConfig() end })
+
+-- =====================
+-- SETTINGS TAB
+-- =====================
+local SettingsTab = Window:CreateTab("Settings", 4483362458)
+SettingsTab:CreateSection("Reset")
+SettingsTab:CreateButton({
+    Name = "Reset Everything to Default",
+    Callback = function()
+        Config.FlyEnabled=false; StopFly()
+        Config.AimlockEnabled=false; fovCircle.Visible=false
+        Config.ESPNames=false; Config.ESPBoxes=false; Config.ESPTracers=false
+        for p in pairs(ESPData) do RemoveESP(p) end
+        for k,v in pairs(Defaults) do Config[k]=v end
+        local char = LocalPlayer.Character
+        if char then
+            local h = char:FindFirstChildOfClass("Humanoid")
+            if h then h.WalkSpeed=16; h.JumpPower=50; h.PlatformStand=false end
+        end
+        SaveConfig()
+        Rayfield:Notify({ Title="Deeberson", Content="All settings reset to default!", Duration=4 })
+    end,
+})
+
+-- =====================
+-- Apply saved settings
+-- =====================
+task.spawn(function()
+    task.wait(1)
+    local char = LocalPlayer.Character
+    if char then
+        local h = char:FindFirstChildOfClass("Humanoid")
+        if h then
+            if Config.WalkSpeedEnabled then h.WalkSpeed=Config.WalkSpeed end
+            if Config.JumpPowerEnabled  then h.JumpPower=Config.JumpPower end
+        end
+    end
+    if Config.FlyEnabled then StartFly() end
+    if Config.ESPNames or Config.ESPBoxes or Config.ESPTracers then RefreshESP() end
+    UpdateFOV()
+end)
+
+Rayfield:Notify({
+    Title="Deeberson", Content="Loaded! Settings restored.",
+    Duration=5, Image=4483362458,
+})
